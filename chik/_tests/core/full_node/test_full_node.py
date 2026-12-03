@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import logging
 import os
@@ -10,6 +11,7 @@ import random
 import sqlite3
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -4698,6 +4700,30 @@ async def test_corrupt_blockchain(bt: BlockTools, default_400_blocks: list[FullB
 
 
 @pytest.mark.anyio
+@pytest.mark.limit_consensus_modes(allowed=[ConsensusMode.HARD_FORK_2_0], reason="save time")
+@pytest.mark.parametrize(
+    "configured, expected",
+    [
+        (None, 4),
+        (0, 0),
+        (1, 1),
+    ],
+)
+async def test_minimum_block_fee_per_cost_config(
+    bt: BlockTools, tmp_path: Path, configured: int | None, expected: int
+) -> None:
+    config = copy.deepcopy(bt.config["full_node"])
+    config["database_path"] = str(tmp_path / "blockchain.sqlite")
+    del config["minimum_block_fee_per_cost"]
+    if configured is not None:
+        config["minimum_block_fee_per_cost"] = configured
+
+    full_node = await FullNode.create(config, root_path=bt.root_path, consensus_constants=bt.constants)
+    async with full_node.manage():
+        assert full_node.mempool_manager.minimum_block_fee_per_cost == expected
+
+
+@pytest.mark.anyio
 async def test_send_transaction_peer_tx_queue_full(
     one_node_one_block: tuple[FullNodeSimulator, ChikServer, BlockTools], self_hostname: str
 ) -> None:
@@ -4775,6 +4801,35 @@ async def test_node_type_message_typechecking(
     type_mismatch = node_type not in {NodeType.WALLET, NodeType.FULL_NODE}
     await time_out_assert(5, lambda: wsc.closed, type_mismatch)
     await time_out_assert(5, lambda: "1.3.3.7" in server.banned_peers, type_mismatch)
+
+
+@pytest.mark.anyio
+@pytest.mark.limit_consensus_modes(allowed=[ConsensusMode.HARD_FORK_2_0], reason="irrelevant")
+async def test_wallet_request_transaction(one_node: SimulatorsAndWalletsServices, self_hostname: str) -> None:
+    """
+    Minimal check that a WALLET-type connection may send `request_transaction`: it gets the mempool
+    spend bundle back and isn't disconnected. The CHIP-0026 flow that leads to this request is
+    covered end to end in `test_new_wallet_protocol.py::test_request_mempool_transaction_after_update`.
+    """
+    [full_node_service], _, _ = one_node
+    full_node_api = full_node_service._api
+    wallet_tool = WalletTool(full_node_api.full_node.constants)
+    ph = wallet_tool.get_new_puzzlehash()
+    await full_node_api.farm_blocks_to_puzzlehash(count=2, farm_to=ph, guarantee_transaction_blocks=True)
+    coin_records = await full_node_api.full_node.coin_store.get_coin_records_by_puzzle_hash(False, ph)
+    sb = wallet_tool.generate_signed_transaction(uint64(100), ph, coin_records[0].coin)
+    sb_name = sb.name()
+    status, err = await full_node_api.full_node.add_transaction(sb, sb_name, test=True)
+    assert err is None
+    assert status == MempoolInclusionStatus.SUCCESS
+    wsc, peer_id = await add_dummy_connection_wsc(
+        full_node_api.server, self_hostname, 1337, NodeType.WALLET, wait_for_peer_added=False
+    )
+    await time_out_assert(5, lambda: peer_id in full_node_api.server.all_connections)
+    response = await wsc.call_api(FullNodeAPI.request_transaction, fnp.RequestTransaction(sb_name), timeout=5)
+    assert response == fnp.RespondTransaction(sb)
+    assert not wsc.closed
+    assert peer_id in full_node_api.server.all_connections
 
 
 @pytest.mark.parametrize(

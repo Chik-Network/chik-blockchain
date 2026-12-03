@@ -6,7 +6,7 @@ on:
       - "**.md"
     branches:
       - "long_lived/**"
-      - main1
+      - main
       - "release/**"
   release:
     types: [published]

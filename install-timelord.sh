@@ -49,7 +49,14 @@ else
 fi
 
 export BUILD_VDF_BENCH=Y # Installs the useful vdf_bench test of CPU squaring speed
-THE_PATH=$(python -c 'import pathlib, chikvdf, importlib_resources; print(pathlib.Path(chikvdf.__file__).parent)')/vdf_client
+CHIKVDF_DIR=$(python -c 'import pathlib, chikvdf; print(pathlib.Path(chikvdf.__file__).parent)')
+THE_PATH=""
+for dir in "$CHIKVDF_DIR" "$(dirname "$CHIKVDF_DIR")"; do
+  if [ -f "$dir/vdf_client" ]; then
+    THE_PATH="$dir/vdf_client"
+    break
+  fi
+done
 # Note that this picks the version based on the requirement, not the presently
 # installed chikvdf.
 CHIKVDF_POETRY_INFO=$(.penv/bin/poetry show --no-ansi --no-interaction chikvdf)
@@ -136,4 +143,5 @@ else
     echo "No venv created yet, please run install.sh."
   fi
 fi
+
 echo "To estimate a timelord on this CPU try './vdf_bench square_asm 400000' for an ips estimate."

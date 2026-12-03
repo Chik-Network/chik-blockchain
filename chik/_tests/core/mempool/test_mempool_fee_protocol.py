@@ -5,6 +5,7 @@ import datetime
 import pytest
 from chik_rs.sized_ints import uint64
 
+from chik._tests.core.mempool.test_mempool_manager import TEST_MINIMUM_FEE_ESTIMATE_PER_COST
 from chik._tests.core.node_height import node_height_at_least
 from chik._tests.util.time_out_assert import time_out_assert
 from chik.full_node.full_node_api import FullNodeAPI
@@ -49,3 +50,7 @@ async def test_protocol_messages(
     # Sanity check the response
     assert len(response.estimates.estimates) == len(request_times)
     assert response.estimates.error is None
+    assert all(
+        estimate.estimated_fee_rate.mojos_per_clvk_cost == TEST_MINIMUM_FEE_ESTIMATE_PER_COST
+        for estimate in response.estimates.estimates
+    )
